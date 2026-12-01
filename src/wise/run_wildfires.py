@@ -16,10 +16,9 @@ the FWI output directory across daily runs, in chronological order. WISE
 output must be mounted at /wise_output. Use --help for the inherited FWI
 options, including --extra-input-dir, --initialize and --restart-file.
 
-The daily FWI file and valid values at every ignition area are required.
-For a fresh integration, FWI normally skips its first requested day; provide
-adequate initialization weather or a suitable restart before relying on that
-day's output. WISE retains its existing behavior for previous-day components:
+The daily FWI file and valid values at every ignition area are required,
+except on the first day that FWI intentionally skips in a fresh integration.
+WISE retains its existing behavior for previous-day components:
 missing files produce a warning and template defaults; invalid components
 can cause individual areas to be skipped. WISE reports scenario failures in
 its status output, so a launch does not guarantee nine successful results.
@@ -134,13 +133,15 @@ def run_wildfires(args):
         raise ValueError("--output-dir is required for persistent FWI output")
 
     simulation_date = date(args.year, args.month, args.day)
-    run_fwi(args)
+    skipped_day = run_fwi(args, report_skipped_day=True)
+    if skipped_day is True:
+        print(f"FWI skipped its initial day {simulation_date}; WISE not launched.", flush=True)
+        return
     fwi_output, boundary = scenario_output_paths(args, [simulation_date], Path(args.output_dir))
     fwi_file = existing_daily_product(fwi_output, simulation_date)
     if not fwi_file.is_file():
         raise FileNotFoundError(
-            f"Daily FWI output missing for {simulation_date}: {fwi_file}. "
-            "The first date of a fresh FWI integration is normally skipped."
+            f"Daily FWI output missing for {simulation_date}: {fwi_file}."
         )
     if not threshold_met(fwi_file, simulation_date):
         print(f"FWI below {FWI_THRESHOLD} at all areas; WISE not launched.", flush=True)

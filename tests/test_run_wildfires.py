@@ -11,6 +11,7 @@ import numpy as np
 import xarray as xr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import wildfires
 from wise import run_wildfires
 
 
@@ -45,6 +46,18 @@ class CombinedRunTests(unittest.TestCase):
             "--year", "2022", "--month", "6", "--day", "6",
             "--input-dir", str(self.input_dir), "--output-dir", str(self.fwi_dir),
         ])
+
+    def test_public_entry_point_accepts_workflow_arguments(self):
+        argv = [
+            "--year", "2022", "--month", "6", "--day", "6",
+            "--input-dir", str(self.input_dir), "--output-dir", str(self.fwi_dir),
+        ]
+        with patch.object(run_wildfires, "run_wildfires") as combined:
+            wildfires.main(argv)
+        args = combined.call_args.args[0]
+        self.assertEqual((args.year, args.month, args.day), (2022, 6, 6))
+        self.assertEqual(args.hpctmpdir, str(self.input_dir))
+        self.assertEqual(args.output_dir, str(self.fwi_dir))
 
     def test_threshold_uses_any_area_including_float32_boundary(self):
         for area in (0, 3):
@@ -116,7 +129,7 @@ class CombinedRunTests(unittest.TestCase):
             run_wildfires.run_wildfires(self.arguments())
         self.assertEqual(wise.call_args.kwargs["fwi_file"], str(boundary / "2022_06_05_fwi_comp.nc"))
 
-    def test_real_daily_fwi_produces_readable_trigger_file(self):
+    def write_hourly_weather(self, days):
         variables = (
             ("2t", 293.15, "K"),
             ("2d", 283.15, "K"),
@@ -124,7 +137,7 @@ class CombinedRunTests(unittest.TestCase):
             ("10v", 1.0, "m s-1"),
             ("avg_tprate", 0.00001, "kg m-2 s-1"),
         )
-        for day in ("2022-06-05", "2022-06-06"):
+        for day in days:
             times = np.arange(
                 np.datetime64(day, "h"), np.datetime64(day, "h") + np.timedelta64(24, "h"),
                 np.timedelta64(1, "h"),
@@ -137,6 +150,27 @@ class CombinedRunTests(unittest.TestCase):
                     attrs={"experiment": "hist"},
                 )
                 dataset.to_netcdf(self.input_dir / f"{day.replace('-', '_')}_{name}.nc")
+
+    def test_fresh_run_skips_first_day_then_produces_fwi(self):
+        self.write_hourly_weather(("2022-06-06", "2022-06-07"))
+        args = self.arguments()
+        args.overwintering = False
+        args.no_annual = True
+        with patch.object(run_wildfires, "run_wise") as wise, \
+                patch.object(run_wildfires, "threshold_met", return_value=False) as threshold, \
+                contextlib.redirect_stdout(io.StringIO()):
+            run_wildfires.run_wildfires(args)
+            self.assertFalse(self.path.exists())
+            threshold.assert_not_called()
+            args.day = 7
+            run_wildfires.run_wildfires(args)
+        self.assertTrue((self.fwi_dir / "2022_06_07_fwi.nc").is_file())
+        self.assertTrue((self.fwi_dir / "FWI_Const1.nc").is_file())
+        threshold.assert_called_once()
+        wise.assert_not_called()
+
+    def test_real_daily_fwi_produces_readable_trigger_file(self):
+        self.write_hourly_weather(("2022-06-05", "2022-06-06"))
         args = self.arguments()
         args.initialize = True
         args.overwintering = False

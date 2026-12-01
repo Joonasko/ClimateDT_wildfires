@@ -1751,7 +1751,8 @@ def execute_scenario_handover(args, dates, directories, output):
     return execute_chunk(args, dates, directories, output)
 
 
-def run_fwi(args):
+def run_fwi(args, *, report_skipped_day=False):
+    """Run FWI, optionally reporting whether the entire requested day was skipped."""
     started = perf_counter()
     validate_io_settings(args.io_tile_columns, args.io_buffer_mb)
     validate_io_settings(args.io_tile_rows, args.io_buffer_mb)
@@ -1767,8 +1768,10 @@ def run_fwi(args):
     output = Path(args.output_dir or build_output_dir_from_input(args.hpctmpdir.rstrip('/')))
     output.mkdir(parents=True, exist_ok=True)
     with integration_lock(output):
-        execute_with_handover(args, dates, directories, output)
+        skipped_day = execute_with_handover(args, dates, directories, output)
     report_timing('complete application', started)
+    if report_skipped_day:
+        return skipped_day is True
 
 
 @contextmanager
@@ -1971,7 +1974,7 @@ def _execute_chunk(args, dates, directories, output):
             print(f'Skipping only initial local date {start}: no preceding 24h rainfall.', flush=True)
             dates.remove(start)
         if not dates:
-            return
+            return True
     if not args.prepare_only and not args.initialize:
         if state is None and (args.restart_file or products or checkpoints or (start is not None and dates[0] != start+timedelta(days=1))):
             raise FileNotFoundError('Local-noon constant missing for continuation; do not substitute 12 UTC state')
